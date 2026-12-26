@@ -1,0 +1,77 @@
+name: Build iOS IPA (TramChiHuyDuAn)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode and show version
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned Release iOS app
+        run: |
+          xcodebuild build \
+            -project TramChiHuyDuAn.xcodeproj \
+            -scheme TramChiHuyDuAn \
+            -destination "generic/platform=iOS" \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
+      - name: Ad-hoc sign and package .ipa
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/TramChiHuyDuAn.app"
+          test -d "$APP_PATH"
+          rm -rf Payload TramChiHuyDuAn.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/TramChiHuyDuAn.app
+          codesign --force --deep --sign - Payload/TramChiHuyDuAn.app
+          zip -qry TramChiHuyDuAn.ipa Payload
+          rm -rf Payload
+          ls -lh TramChiHuyDuAn.ipa
+
+      - name: Upload .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TramChiHuyDuAn-iOS-IPA
+          path: TramChiHuyDuAn.ipa
+
+      - name: Publish rolling GitHub Release (ios-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view ios-latest >/dev/null 2>&1; then
+            gh release upload ios-latest TramChiHuyDuAn.ipa --clobber
+          else
+            gh release create ios-latest TramChiHuyDuAn.ipa \
+              --title "Trạm Chỉ Huy Dự Án iOS Native (v3.1.0)" \
+              --notes "File TramChiHuyDuAn.ipa (SwiftUI iOS 16+, Universal iPhone & iPad) để cài qua SideStore, AltStore hoặc Sideloadly."
+          fi
