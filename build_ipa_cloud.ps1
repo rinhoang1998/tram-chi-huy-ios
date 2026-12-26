@@ -1,5 +1,6 @@
 param(
-    [string]$RepoUrl = ""
+    [string]$RepoUrl = "",
+    [switch]$NoOpen
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,10 +31,12 @@ $CurEmail = git config user.email 2>$null
 if (-not $CurEmail) { git config user.email "builder@local.projecthub" }
 
 # Stage toan bo source SwiftUI sach (theo .gitignore)
+$ProjYml = Get-Content (Join-Path $IosDir "project.yml") -Raw
+if ($ProjYml -match 'MARKETING_VERSION:\s*"([^"]+)"') { $Ver = $Matches[1] } else { $Ver = "3.6.3" }
 git add -A
 $Staged = git status --porcelain
 if ($Staged) {
-    git commit -m "chore: update TramChiHuyDuAn iOS SwiftUI app (v3.6.2)"
+    git commit -m "chore: update TramChiHuyDuAn iOS SwiftUI app (v$Ver)"
 } else {
     Write-Host "Khong co thay doi moi can commit."
 }
@@ -73,7 +76,7 @@ if ($RepoUrl -match '^https://github\.com/([^/]+)/([^/.]+)(?:\.git)?/?$') {
     Write-Host "DA DAY XONG! GitHub Actions macos-latest dang bien dich file .ipa (~2 phut)." -ForegroundColor Green
     Write-Host "  - Theo doi tien do build: $ActionsUrl"
     Write-Host "  - Tai truc tiep .ipa khi xong: $ReleaseUrl"
-    Start-Process $ActionsUrl
+    if (-not $NoOpen) { Start-Process $ActionsUrl }
 } else {
     Write-Host "Da push len $RepoUrl. Hay mo tab Actions cua repo tren GitHub de tai file .ipa." -ForegroundColor Green
 }

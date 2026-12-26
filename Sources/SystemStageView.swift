@@ -86,13 +86,50 @@ struct SystemStageView: View {
                         .graphiteCard(pal, radius: 10, border: pal.border)
                     }
                 }
+                appVersionCard()
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
         }
+        .task {
+            if store.appVersionInfo == nil {
+                await store.refreshAppVersion()
+            }
+        }
         .refreshable {
             await store.fetchOverview(force: true)
+            await store.refreshAppVersion()
         }
+    }
+
+    private func appVersionCard() -> some View {
+        let installedVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.6.3"
+        let installedBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "12"
+        let ipaReady = store.appVersionInfo?.bool("iosIpaAvailable") ?? false
+        let ipaSizeKb = (store.appVersionInfo?.int("iosIpaSize") ?? 0) / 1024
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Phiên bản ứng dụng")
+                .font(.system(size: 13.5, weight: .bold))
+                .foregroundColor(pal.ink)
+            Text("Đang cài: v\(installedVer) (build \(installedBuild))")
+                .font(.system(size: 11.6, design: .monospaced))
+                .foregroundColor(pal.ink2)
+            Text(ipaReady ? "Bản .IPA trên máy chủ: Sẵn sàng (\(ipaSizeKb) KB)" : "Bản .IPA trên máy chủ: Chưa có / chưa kiểm tra")
+                .font(.system(size: 11.2))
+                .foregroundColor(ipaReady ? pal.green : pal.ink3)
+            HubActionButton(
+                title: "↻ Kiểm tra bản mới",
+                bg: pal.raised,
+                fg: pal.ink,
+                border: pal.border,
+                fontSize: 11.4
+            ) {
+                Task { await store.refreshAppVersion() }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .graphiteCard(pal, radius: 12, border: pal.border)
     }
 
     private func quotaAntigravityCard(_ ag: JSONObj) -> some View {

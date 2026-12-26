@@ -106,6 +106,7 @@ final class HubStore: ObservableObject {
     var pendingMoveTargetAfterUnlock: String = "vault"
 
     @Published var overview: JSONObj? = nil
+    @Published var appVersionInfo: JSONObj? = nil
     @Published var liveStamp: String = "Đang kết nối..."
     @Published var busyProjectIds: Set<String> = []
     @Published var busyMacros: Set<String> = []
@@ -138,6 +139,7 @@ final class HubStore: ObservableObject {
     private var hydratedBoardsFromServer: Bool = false
     private var overviewTask: Task<Void, Never>? = nil
     private var threadTask: Task<Void, Never>? = nil
+    private var comfyReqSeq: Int = 0
     private var toastDismissTask: Task<Void, Never>? = nil
 
     init() {
@@ -273,7 +275,16 @@ final class HubStore: ObservableObject {
         showToast("Đã khóa lại Kho Bí Mật.")
     }
 
+    func refreshAppVersion() async {
+        let res = await api.fetchAppVersion()
+        if res.statusCode == 200, let j = res.json {
+            appVersionInfo = j
+        }
+    }
+
     func reloadComfyFolder(_ folder: String) async {
+        comfyReqSeq += 1
+        let mySeq = comfyReqSeq
         let f = folder == "vault" ? "vault" : "output"
         comfyFolder = f
         if f == "vault" && !comfyVaultUnlocked {
@@ -285,6 +296,7 @@ final class HubStore: ObservableObject {
         comfyLoading = true
         comfyLoadError = ""
         let res = await api.fetchComfyGallery(folder: f, limit: 300)
+        guard mySeq == comfyReqSeq, comfyFolder == f else { return }
         comfyLoading = false
         if res.statusCode == 403 {
             if f == "vault" {
