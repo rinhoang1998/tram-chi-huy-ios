@@ -55,6 +55,9 @@ struct ContentView: View {
         .sheet(item: $store.markdownDocTarget) { target in
             MarkdownDocSheet(pal: pal, target: target)
         }
+        .sheet(item: $store.videoTarget) { target in
+            VideoPlayerSheet(pal: pal, target: target)
+        }
         .sheet(item: $store.subAppTarget) { target in
             SubAppWebView(url: target.url, title: target.title, token: store.api.token, pal: pal)
         }

@@ -347,6 +347,19 @@ final class HubApiClient {
         await request("POST", "/api/comfy/delete", body: ["paths": paths, "vaultToken": comfyVaultToken])
     }
 
+    func authedMediaURL(path: String) -> URL? {
+        var comps = URLComponents(string: serverUrl + "/api/media")
+        var qItems = [URLQueryItem(name: "path", value: path)]
+        if !token.isEmpty {
+            qItems.append(URLQueryItem(name: "ht", value: token))
+        }
+        if !comfyVaultToken.isEmpty {
+            qItems.append(URLQueryItem(name: "vt", value: comfyVaultToken))
+        }
+        comps?.queryItems = qItems
+        return comps?.url
+    }
+
     func fetchMediaData(path: String, maxWidth: Int = 0) async -> Data? {
         var comps = URLComponents(string: serverUrl + "/api/media")
         var qItems = [URLQueryItem(name: "path", value: path)]

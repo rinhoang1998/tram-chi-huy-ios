@@ -38,6 +38,7 @@ struct MarkdownBlockView: View {
     var showCopyButton: Bool = false
     var onOpenMd: ((String) -> Void)? = nil
     var onOpenImages: (([GalleryEntry], Int) -> Void)? = nil
+    var onOpenVideo: ((String, String) -> Void)? = nil
 
     @State private var copiedAll = false
 
@@ -203,6 +204,11 @@ struct MarkdownBlockView: View {
         let resolved = Self.resolveLocalRef(url.absoluteString, baseDir: baseDir)
         guard !resolved.isEmpty else { return .handled }
         let ext = (resolved as NSString).pathExtension.lowercased()
+        if ["mp4", "webm", "mov", "m4v"].contains(ext), let onOpenVideo = onOpenVideo {
+            let name = (resolved as NSString).lastPathComponent
+            onOpenVideo(resolved, name)
+            return .handled
+        }
         if ["md", "markdown", "txt"].contains(ext), let onOpenMd = onOpenMd {
             onOpenMd(resolved)
             return .handled

@@ -103,8 +103,8 @@ struct SystemStageView: View {
     }
 
     private func appVersionCard() -> some View {
-        let installedVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.6.3"
-        let installedBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "12"
+        let installedVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.7.2"
+        let installedBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "14"
         let ipaReady = store.appVersionInfo?.bool("iosIpaAvailable") ?? false
         let ipaSizeKb = (store.appVersionInfo?.int("iosIpaSize") ?? 0) / 1024
         return VStack(alignment: .leading, spacing: 6) {

@@ -47,6 +47,12 @@ struct MarkdownDocTarget: Identifiable {
     let path: String
 }
 
+struct VideoPreviewTarget: Identifiable {
+    let id = UUID()
+    let path: String
+    let title: String
+}
+
 struct GalleryPreviewSession: Identifiable {
     let id = UUID()
     let items: [GalleryEntry]
@@ -70,8 +76,8 @@ struct ProjectEditTarget: Identifiable {
 
 @MainActor
 final class HubStore: ObservableObject {
-    static let appVersion = "3.6.2"
-    static let buildNumber = 11
+    static let appVersion: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.7.2"
+    static let buildNumber: Int = Int((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "14") ?? 14
 
     let api = HubApiClient()
     let sound = SoundFx()
@@ -127,6 +133,7 @@ final class HubStore: ObservableObject {
     @Published var subAppTarget: SubAppTarget? = nil
     @Published var monoDialog: MonoDialogContent? = nil
     @Published var markdownDocTarget: MarkdownDocTarget? = nil
+    @Published var videoTarget: VideoPreviewTarget? = nil
     @Published var gallerySession: GalleryPreviewSession? = nil
     @Published var projectEditTarget: ProjectEditTarget? = nil
     @Published var newThreadPrefill: NewThreadPrefill? = nil

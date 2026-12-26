@@ -287,6 +287,7 @@ private struct ChatPaneView: View {
     @ViewBuilder
     private func artifactsBar(_ artifacts: [JSONObj]) -> some View {
         let mdArts = artifacts.filter { $0.str("kind") == "markdown" }
+        let vidArts = artifacts.filter { $0.str("kind") == "video" }
         let imgEntries: [GalleryEntry] = artifacts.compactMap { ar in
             guard ar.str("kind") == "image" else { return nil }
             let p = ar.str("path")
@@ -300,13 +301,13 @@ private struct ChatPaneView: View {
                 height: ar.int("height")
             )
         }
-        if !mdArts.isEmpty || !imgEntries.isEmpty {
+        if !mdArts.isEmpty || !vidArts.isEmpty || !imgEntries.isEmpty {
             VStack(alignment: .leading, spacing: 7) {
-                Text("Tệp & Ảnh trong phiên (\(mdArts.count) MD/text · \(imgEntries.count) ảnh)")
+                Text("Tệp & Media trong phiên (\(mdArts.count) MD · \(vidArts.count) video · \(imgEntries.count) ảnh)")
                     .font(.system(size: 11.4, weight: .bold))
                     .foregroundColor(pal.ink2)
 
-                if !mdArts.isEmpty {
+                if !mdArts.isEmpty || !vidArts.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(Array(mdArts.enumerated()), id: \.offset) { _, m in
@@ -322,6 +323,22 @@ private struct ChatPaneView: View {
                                     padV: 4
                                 ) {
                                     store.markdownDocTarget = MarkdownDocTarget(path: mp)
+                                }
+                            }
+                            ForEach(Array(vidArts.enumerated()), id: \.offset) { _, v in
+                                let vp = v.str("path")
+                                let vn = v.str("name", "video.mp4")
+                                let kb = String(format: "%.1f", v.double("sizeKb"))
+                                HubActionButton(
+                                    title: "🎬 \(vn) (\(kb) KB)",
+                                    bg: pal.raised,
+                                    fg: pal.ink,
+                                    border: pal.borderStrong,
+                                    fontSize: 11,
+                                    padH: 9,
+                                    padV: 4
+                                ) {
+                                    store.videoTarget = VideoPreviewTarget(path: vp, title: vn)
                                 }
                             }
                         }
@@ -412,6 +429,9 @@ private struct ChatPaneView: View {
                     },
                     onOpenImages: { imgs, startIdx in
                         store.gallerySession = GalleryPreviewSession(items: imgs, startIndex: startIdx, loadFullComfy: false, isComfy: false)
+                    },
+                    onOpenVideo: { vp, vt in
+                        store.videoTarget = VideoPreviewTarget(path: vp, title: vt)
                     }
                 )
             }

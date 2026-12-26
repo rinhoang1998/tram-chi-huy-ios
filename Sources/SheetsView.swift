@@ -1,4 +1,5 @@
 import SwiftUI
+import AVKit
 import UIKit
 
 // MARK: - Server Picker Sheet
@@ -910,6 +911,47 @@ struct QuickVaultUnlockSheet: View {
 }
 
 // MARK: - Markdown / Text Artifact Viewer Sheet
+
+struct VideoPlayerSheet: View {
+    @EnvironmentObject var store: HubStore
+    @Environment(\.dismiss) private var dismiss
+    let pal: GraphitePalette
+    let target: VideoPreviewTarget
+    @State private var player: AVPlayer? = nil
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let player = player {
+                    VideoPlayer(player: player)
+                        .ignoresSafeArea(edges: .bottom)
+                } else {
+                    Text("Không tạo được luồng phát video.")
+                        .foregroundColor(pal.ink2)
+                }
+            }
+            .navigationTitle(target.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Đóng") { dismiss() }
+                }
+            }
+            .onAppear {
+                if let url = store.api.authedMediaURL(path: target.path) {
+                    let p = AVPlayer(url: url)
+                    self.player = p
+                    p.play()
+                }
+            }
+            .onDisappear {
+                player?.pause()
+                player = nil
+            }
+        }
+    }
+}
 
 struct MarkdownDocSheet: View {
     @EnvironmentObject var store: HubStore
