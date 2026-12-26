@@ -49,6 +49,12 @@ struct ContentView: View {
         .sheet(isPresented: $store.showComfyChangePass) {
             ComfyChangePassSheet(pal: pal)
         }
+        .sheet(isPresented: $store.showQuickVaultUnlock) {
+            QuickVaultUnlockSheet(pal: pal)
+        }
+        .sheet(item: $store.markdownDocTarget) { target in
+            MarkdownDocSheet(pal: pal, target: target)
+        }
         .sheet(item: $store.subAppTarget) { target in
             SubAppWebView(url: target.url, title: target.title, token: store.api.token, pal: pal)
         }
@@ -133,7 +139,7 @@ private struct PinLockView: View {
                             Text("Trạm Chỉ Huy Dự Án")
                                 .font(.system(size: 17, weight: .bold))
                                 .foregroundColor(pal.ink)
-                            Text("App Native iOS · Điều khiển từ xa")
+                            Text("App Native iOS · v\(HubStore.appVersion)")
                                 .font(.system(size: 12))
                                 .foregroundColor(pal.ink3)
                         }

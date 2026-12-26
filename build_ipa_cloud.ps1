@@ -33,7 +33,7 @@ if (-not $CurEmail) { git config user.email "builder@local.projecthub" }
 git add -A
 $Staged = git status --porcelain
 if ($Staged) {
-    git commit -m "chore: update TramChiHuyDuAn iOS SwiftUI app (v3.1.0)"
+    git commit -m "chore: update TramChiHuyDuAn iOS SwiftUI app (v3.6.2)"
 } else {
     Write-Host "Khong co thay doi moi can commit."
 }

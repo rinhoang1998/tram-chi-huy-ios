@@ -381,7 +381,27 @@ struct ImageLightboxSheet: View {
             store.showToast("Đã xoá ảnh")
         } else {
             let tgt = session.comfyFolder == "vault" ? "output" : "vault"
+            if !store.comfyVaultUnlocked {
+                store.pendingMovePathsAfterUnlock = [cur.path]
+                store.pendingMoveTargetAfterUnlock = tgt
+                dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    store.showQuickVaultUnlock = true
+                }
+                return
+            }
             let res = await store.api.moveComfy(paths: [cur.path], target: tgt)
+            if res.statusCode == 403 {
+                store.api.comfyVaultToken = ""
+                store.comfyVaultUnlocked = false
+                store.pendingMovePathsAfterUnlock = [cur.path]
+                store.pendingMoveTargetAfterUnlock = tgt
+                dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    store.showQuickVaultUnlock = true
+                }
+                return
+            }
             guard res.statusCode == 200 else {
                 store.showToast(res.error ?? "Lỗi chuyển ảnh", isError: true)
                 return
@@ -407,7 +427,13 @@ struct ImageLightboxSheet: View {
             let p = it.str("path")
             guard !p.isEmpty else { return nil }
             let kb = it.double("sizeKb")
-            return GalleryEntry(path: p, title: it.str("name", "image.png"), meta: kb > 0 ? "\(kb) KB" : "")
+            return GalleryEntry(
+                path: p,
+                title: it.str("name", "image.png"),
+                meta: kb > 0 ? String(format: "%.1f KB", kb) : "",
+                width: it.int("width"),
+                height: it.int("height")
+            )
         }
         if expanded.count > items.count {
             items = expanded
@@ -802,6 +828,174 @@ struct HistoryPickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Đóng") { dismiss() }
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Quick Vault Unlock Sheet
+
+struct QuickVaultUnlockSheet: View {
+    @EnvironmentObject var store: HubStore
+    @Environment(\.dismiss) private var dismiss
+    let pal: GraphitePalette
+
+    @State private var p1 = ""
+    @State private var p2 = ""
+    @State private var errMsg = ""
+    @State private var working = false
+
+    private var hasPass: Bool {
+        store.overview?.obj("production")?.obj("comfy")?.bool("hasPasscode") ?? false
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(footer: Text(hasPass ? "Chỉ Kho Bí Mật mới cần Pass — nhập để mở kho hoặc cất ảnh." : "Thiết lập Pass (tối thiểu 4 ký tự) cho Kho Bí Mật ẩn.")) {
+                    SecureField(hasPass ? "Pass Bí Mật..." : "Pass Bí Mật mới...", text: $p1)
+                    if !hasPass {
+                        SecureField("Nhập lại Pass mới...", text: $p2)
+                    }
+                }
+                if !errMsg.isEmpty {
+                    Section {
+                        Text(errMsg).foregroundColor(.red)
+                    }
+                }
+            }
+            .navigationTitle(hasPass ? "Mở khóa Kho Bí Mật" : "Đặt Pass Bí Mật")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") {
+                        store.pendingMovePathsAfterUnlock = nil
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(working ? "Đang mở..." : "Tiếp tục") {
+                        submit()
+                    }
+                    .disabled(working || p1.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func submit() {
+        errMsg = ""
+        let v1 = p1.trimmingCharacters(in: .whitespaces)
+        guard !v1.isEmpty else { return }
+        if !hasPass {
+            if v1.count < 4 { errMsg = "Pass phải tối thiểu 4 ký tự."; return }
+            if v1 != p2.trimmingCharacters(in: .whitespaces) { errMsg = "Hai ô nhập lại không khớp."; return }
+        }
+        working = true
+        Task {
+            let err: String?
+            if hasPass {
+                err = await store.unlockComfy(v1)
+            } else {
+                err = await store.setupComfyPass(currentPass: "", newPass: v1)
+            }
+            working = false
+            if let err = err {
+                errMsg = err
+            } else {
+                dismiss()
+            }
+        }
+    }
+}
+
+// MARK: - Markdown / Text Artifact Viewer Sheet
+
+struct MarkdownDocSheet: View {
+    @EnvironmentObject var store: HubStore
+    @Environment(\.dismiss) private var dismiss
+    let pal: GraphitePalette
+    let target: MarkdownDocTarget
+
+    @State private var loading = true
+    @State private var docTitle = ""
+    @State private var docMeta = ""
+    @State private var docDir = ""
+    @State private var rawContent = ""
+    @State private var errorMsg = ""
+    @State private var nestedGallery: GalleryPreviewSession? = nil
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if loading {
+                    ProgressView("Đang đọc file từ máy chủ...")
+                } else if !errorMsg.isEmpty {
+                    Text(errorMsg)
+                        .font(.system(size: 13))
+                        .foregroundColor(pal.red)
+                        .padding(16)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if !docMeta.isEmpty {
+                                Text(docMeta)
+                                    .font(.system(size: 10.6, design: .monospaced))
+                                    .foregroundColor(pal.ink3)
+                                    .textSelection(.enabled)
+                            }
+                            MarkdownBlockView(
+                                pal: pal,
+                                text: rawContent,
+                                baseSize: 13.2,
+                                api: store.api,
+                                baseDir: docDir,
+                                showCopyButton: false,
+                                onOpenMd: { subPath in
+                                    store.markdownDocTarget = MarkdownDocTarget(path: subPath)
+                                },
+                                onOpenImages: { imgs, idx in
+                                    nestedGallery = GalleryPreviewSession(items: imgs, startIndex: idx, loadFullComfy: false, isComfy: false)
+                                }
+                            )
+                        }
+                        .padding(14)
+                    }
+                    .background(pal.surface)
+                }
+            }
+            .navigationTitle(docTitle.isEmpty ? (target.path as NSString).lastPathComponent : docTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Đóng") { dismiss() }
+                }
+                if !rawContent.isEmpty {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Copy MD") {
+                            UIPasteboard.general.string = rawContent
+                            store.showToast("Đã copy nội dung!")
+                        }
+                    }
+                }
+            }
+            .task(id: target.path) {
+                loading = true
+                errorMsg = ""
+                let res = await store.api.fetchAgentFile(path: target.path)
+                loading = false
+                if res.statusCode == 200, let j = res.json, j.bool("ok") {
+                    docTitle = j.str("name", (target.path as NSString).lastPathComponent)
+                    let kb = String(format: "%.1f", j.double("sizeKb"))
+                    docMeta = "\(j.str("path")) · \(kb) KB"
+                    docDir = j.str("dir")
+                    rawContent = j.str("content")
+                } else {
+                    errorMsg = res.error ?? "Không đọc được file."
+                }
+            }
+            .sheet(item: $nestedGallery) { sess in
+                ImageLightboxSheet(pal: pal, session: sess)
             }
         }
     }

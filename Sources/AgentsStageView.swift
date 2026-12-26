@@ -103,7 +103,7 @@ struct AgentsStageView: View {
             }
             if wide && board.count > 1 {
                 HubActionButton(title: store.splitTwoCols ? "2 Cột" : "1 Cột", bg: pal.raised, fg: pal.ink2, border: pal.border, fontSize: 11.2, padH: 8, padV: 4) {
-                    store.splitTwoCols.toggle()
+                    store.toggleSplitCols(duAnId: curId)
                 }
             }
             HubActionButton(title: "Phiên cũ", bg: pal.raised, fg: pal.ink2, border: pal.border, fontSize: 11.2, padH: 8, padV: 4) {
@@ -253,6 +253,10 @@ private struct ChatPaneView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .graphiteCard(pal, radius: 10, border: pal.borderStrong)
         } else if let data = threadData {
+            let artifacts = data.arr("artifacts")
+            if !artifacts.isEmpty {
+                artifactsBar(artifacts)
+            }
             let turns = data.arr("turns")
             if turns.isEmpty && item.pendingUserMsg.isEmpty {
                 Text("Chưa có tin nhắn nào.")
@@ -277,6 +281,83 @@ private struct ChatPaneView: View {
             Text("● Đang gửi lệnh tới Agent...")
                 .font(.system(size: 11.6, weight: .semibold))
                 .foregroundColor(pal.green)
+        }
+    }
+
+    @ViewBuilder
+    private func artifactsBar(_ artifacts: [JSONObj]) -> some View {
+        let mdArts = artifacts.filter { $0.str("kind") == "markdown" }
+        let imgEntries: [GalleryEntry] = artifacts.compactMap { ar in
+            guard ar.str("kind") == "image" else { return nil }
+            let p = ar.str("path")
+            guard !p.isEmpty else { return nil }
+            let kb = ar.double("sizeKb")
+            return GalleryEntry(
+                path: p,
+                title: ar.str("name", "image.png"),
+                meta: kb > 0 ? String(format: "%.1f KB", kb) : "",
+                width: ar.int("width"),
+                height: ar.int("height")
+            )
+        }
+        if !mdArts.isEmpty || !imgEntries.isEmpty {
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Tệp & Ảnh trong phiên (\(mdArts.count) MD/text · \(imgEntries.count) ảnh)")
+                    .font(.system(size: 11.4, weight: .bold))
+                    .foregroundColor(pal.ink2)
+
+                if !mdArts.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(mdArts.enumerated()), id: \.offset) { _, m in
+                                let mp = m.str("path")
+                                let kb = String(format: "%.1f", m.double("sizeKb"))
+                                HubActionButton(
+                                    title: "📄 \(m.str("name")) (\(kb) KB)",
+                                    bg: pal.raised,
+                                    fg: pal.ink,
+                                    border: pal.borderStrong,
+                                    fontSize: 11,
+                                    padH: 9,
+                                    padV: 4
+                                ) {
+                                    store.markdownDocTarget = MarkdownDocTarget(path: mp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !imgEntries.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            ForEach(Array(imgEntries.enumerated()), id: \.offset) { idx, entry in
+                                Button {
+                                    store.gallerySession = GalleryPreviewSession(items: imgEntries, startIndex: idx, loadFullComfy: false, isComfy: false)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        AuthenticatedMediaImage(api: store.api, path: entry.path, pal: pal, isBlurred: false, contentMode: .fill, maxWidth: 360)
+                                            .frame(width: 110, height: 74)
+                                        Text(entry.title)
+                                            .font(.system(size: 9.8))
+                                            .foregroundColor(pal.ink2)
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 3)
+                                            .frame(width: 110, alignment: .leading)
+                                    }
+                                    .graphiteCard(pal, radius: 7, border: pal.border)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .graphiteCard(pal, radius: 10, border: pal.borderStrong)
         }
     }
 
@@ -320,7 +401,19 @@ private struct ChatPaneView: View {
             }
 
             if let lastMsg = msgs.last {
-                MarkdownBlockView(pal: pal, text: lastMsg.str("text"), baseSize: 13.4)
+                MarkdownBlockView(
+                    pal: pal,
+                    text: lastMsg.str("text"),
+                    baseSize: 13.4,
+                    api: store.api,
+                    showCopyButton: true,
+                    onOpenMd: { mdPath in
+                        store.markdownDocTarget = MarkdownDocTarget(path: mdPath)
+                    },
+                    onOpenImages: { imgs, startIdx in
+                        store.gallerySession = GalleryPreviewSession(items: imgs, startIndex: startIdx, loadFullComfy: false, isComfy: false)
+                    }
+                )
             }
 
             if isLast && isRunning {

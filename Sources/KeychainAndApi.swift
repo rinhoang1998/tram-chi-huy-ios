@@ -69,6 +69,7 @@ final class HubApiClient {
     private static let kTheme = "theme_mode"
     private static let kSound = "sound_enabled"
     private static let kComfyBlur = "comfy_blur"
+    private static let kComfyGridSize = "comfy_grid_size"
     private static let kDynamicLan = "dynamic_lan_url"
 
     private let defaults = UserDefaults.standard
@@ -126,6 +127,17 @@ final class HubApiClient {
             return defaults.bool(forKey: Self.kComfyBlur)
         }
         set { defaults.set(newValue, forKey: Self.kComfyBlur) }
+    }
+
+    var comfyGridSize: String {
+        get {
+            let v = defaults.string(forKey: Self.kComfyGridSize) ?? "m"
+            return ["s", "m", "l", "xl"].contains(v) ? v : "m"
+        }
+        set {
+            let clean = ["s", "m", "l", "xl"].contains(newValue) ? newValue : "m"
+            defaults.set(clean, forKey: Self.kComfyGridSize)
+        }
     }
 
     var dynamicLanUrl: String {
@@ -257,6 +269,13 @@ final class HubApiClient {
         return await request("GET", "/api/agent/thread?id=\(encoded)")
     }
 
+    func fetchAgentFile(path: String) async -> HubApiResponse {
+        var comps = URLComponents()
+        comps.queryItems = [URLQueryItem(name: "path", value: path)]
+        let q = comps.percentEncodedQuery ?? ""
+        return await request("GET", "/api/agent/file?\(q)")
+    }
+
     func dispatchThread(hubProjectId: String, model: String, title: String, prompt: String) async -> HubApiResponse {
         await request("POST", "/api/agent/dispatch", body: [
             "hubProjectId": hubProjectId,
@@ -278,6 +297,19 @@ final class HubApiClient {
         await request("POST", "/api/agent/dispatch-batch", body: ["tasks": tasks])
     }
 
+    func saveBoard(hubProjectId: String, openConvIds: [String], cols: Int) async -> HubApiResponse {
+        await request("POST", "/api/agent/save-board", body: [
+            "activeHubProjectId": hubProjectId,
+            "hubProjectId": hubProjectId,
+            "cols": cols,
+            "openConvIds": openConvIds
+        ])
+    }
+
+    func fetchAppVersion() async -> HubApiResponse {
+        await request("GET", "/api/app-version")
+    }
+
     func scanRadar() async -> HubApiResponse {
         await request("POST", "/api/integrations/scan-shorts-radar", body: [:])
     }
@@ -292,6 +324,9 @@ final class HubApiClient {
 
     func fetchComfyGallery(folder: String = "output", limit: Int = 300) async -> HubApiResponse {
         let f = folder == "vault" ? "vault" : "output"
+        if comfyVaultToken.isEmpty {
+            return await request("GET", "/api/production/comfy-gallery?folder=\(f)&limit=\(max(1, limit))")
+        }
         let vt = comfyVaultToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         return await request("GET", "/api/production/comfy-gallery?folder=\(f)&limit=\(max(1, limit))&vt=\(vt)")
     }

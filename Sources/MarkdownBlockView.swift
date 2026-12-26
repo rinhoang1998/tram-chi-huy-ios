@@ -4,6 +4,8 @@ import UIKit
 private enum MarkdownBlock: Identifiable {
     case code(id: Int, lang: String, content: String)
     case table(id: Int, headers: [String], rows: [[String]])
+    case carousel(id: Int, entries: [GalleryEntry])
+    case image(id: Int, entry: GalleryEntry)
     case heading(id: Int, level: Int, text: String)
     case blockquote(id: Int, text: String)
     case divider(id: Int)
@@ -15,6 +17,8 @@ private enum MarkdownBlock: Identifiable {
         switch self {
         case .code(let id, _, _): return id
         case .table(let id, _, _): return id
+        case .carousel(let id, _): return id
+        case .image(let id, _): return id
         case .heading(let id, _, _): return id
         case .blockquote(let id, _): return id
         case .divider(let id): return id
@@ -29,27 +33,108 @@ struct MarkdownBlockView: View {
     let pal: GraphitePalette
     let text: String
     var baseSize: CGFloat = 13.4
+    var api: HubApiClient? = nil
+    var baseDir: String = ""
+    var showCopyButton: Bool = false
+    var onOpenMd: ((String) -> Void)? = nil
+    var onOpenImages: (([GalleryEntry], Int) -> Void)? = nil
 
-    private var blocks: [MarkdownBlock] {
-        Self.parseBlocks(text)
+    @State private var copiedAll = false
+
+    private var parsed: (blocks: [MarkdownBlock], allImages: [GalleryEntry]) {
+        Self.parseBlocks(text, baseDir: baseDir)
     }
 
     var body: some View {
+        let content = parsed
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(blocks) { block in
-                blockView(block)
+            ForEach(content.blocks) { block in
+                blockView(block, allImages: content.allImages)
+            }
+            if showCopyButton && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    UIPasteboard.general.string = text
+                    copiedAll = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                        copiedAll = false
+                    }
+                } label: {
+                    Text(copiedAll ? "Đã copy" : "Copy")
+                        .font(.system(size: 10.6, weight: .semibold))
+                        .foregroundColor(copiedAll ? pal.green : pal.ink3)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.clear))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(pal.border, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
-    private func blockView(_ block: MarkdownBlock) -> some View {
+    private func blockView(_ block: MarkdownBlock, allImages: [GalleryEntry]) -> some View {
         switch block {
         case .code(_, let lang, let code):
             CodeBlockCard(pal: pal, lang: lang, code: code)
         case .table(_, let headers, let rows):
             TableBlockCard(pal: pal, headers: headers, rows: rows, fontSize: baseSize - 1.2)
+        case .carousel(_, let entries):
+            if let api = api, !entries.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(entries.enumerated()), id: \.offset) { idx, entry in
+                            Button {
+                                onOpenImages?(entries, idx)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    AuthenticatedMediaImage(api: api, path: entry.path, pal: pal, isBlurred: false, contentMode: .fill, maxWidth: 480)
+                                        .frame(width: 196, height: 148)
+                                    Text(entry.title)
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundColor(pal.ink2)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 5)
+                                        .frame(width: 196, alignment: .leading)
+                                }
+                                .graphiteCard(pal, radius: 8, border: pal.borderStrong)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        case .image(_, let entry):
+            if let api = api {
+                let startIdx = allImages.firstIndex(where: { $0.path == entry.path }) ?? 0
+                Button {
+                    onOpenImages?(allImages.isEmpty ? [entry] : allImages, startIdx)
+                } label: {
+                    VStack(alignment: .leading, spacing: 0) {
+                        AuthenticatedMediaImage(api: api, path: entry.path, pal: pal, isBlurred: false, contentMode: .fit, maxWidth: 720)
+                            .frame(maxWidth: 320, maxHeight: 240)
+                        if !entry.title.isEmpty {
+                            Text(entry.title)
+                                .font(.system(size: 10.6))
+                                .foregroundColor(pal.ink3)
+                                .lineLimit(1)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                        }
+                    }
+                    .graphiteCard(pal, radius: 8, border: pal.borderStrong)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, 2)
+            } else {
+                inlineText("[\(entry.title)]", size: baseSize - 0.6, color: pal.ink3, bold: false)
+            }
         case .heading(_, let level, let content):
             let extra: CGFloat = level == 1 ? 2.6 : (level == 2 ? 2.0 : 1.0)
             inlineText(content, size: baseSize + extra, color: pal.ink, bold: true)
@@ -88,25 +173,116 @@ struct MarkdownBlockView: View {
         }
     }
 
+    @ViewBuilder
     private func inlineText(_ raw: String, size: CGFloat, color: Color, bold: Bool) -> some View {
         let opts = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace
         )
         if let attr = try? AttributedString(markdown: raw, options: opts) {
-            return Text(attr)
+            Text(attr)
                 .font(.system(size: size, weight: bold ? .bold : .regular))
                 .foregroundColor(color)
                 .tint(pal.green)
                 .textSelection(.enabled)
+                .environment(\.openURL, OpenURLAction { url in
+                    return handleLink(url)
+                })
+        } else {
+            Text(raw)
+                .font(.system(size: size, weight: bold ? .bold : .regular))
+                .foregroundColor(color)
+                .textSelection(.enabled)
         }
-        return Text(raw)
-            .font(.system(size: size, weight: bold ? .bold : .regular))
-            .foregroundColor(color)
-            .textSelection(.enabled)
     }
 
-    private static func parseBlocks(_ raw: String) -> [MarkdownBlock] {
+    private func handleLink(_ url: URL) -> OpenURLAction.Result {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "http" || scheme == "https" {
+            return .systemAction
+        }
+        let resolved = Self.resolveLocalRef(url.absoluteString, baseDir: baseDir)
+        guard !resolved.isEmpty else { return .handled }
+        let ext = (resolved as NSString).pathExtension.lowercased()
+        if ["md", "markdown", "txt"].contains(ext), let onOpenMd = onOpenMd {
+            onOpenMd(resolved)
+            return .handled
+        }
+        if ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(ext), let onOpenImages = onOpenImages {
+            let name = (resolved as NSString).lastPathComponent
+            onOpenImages([GalleryEntry(path: resolved, title: name, meta: "")], 0)
+            return .handled
+        }
+        return .discarded
+    }
+
+    static func resolveLocalRef(_ rawRef: String, baseDir: String) -> String {
+        var clean = rawRef.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let hashIdx = clean.firstIndex(of: "#") {
+            clean = String(clean[..<hashIdx])
+        }
+        if clean.isEmpty { return "" }
+        if clean.lowercased().hasPrefix("file://") {
+            clean = String(clean.dropFirst(7))
+            while clean.hasPrefix("/") {
+                clean.removeFirst()
+            }
+            if let decoded = clean.removingPercentEncoding {
+                clean = decoded
+            }
+            // Convert Windows drive paths like C:/foo/bar -> C:\foo\bar
+            if clean.count >= 2, clean[clean.index(clean.startIndex, offsetBy: 1)] == ":" {
+                clean = clean.replacingOccurrences(of: "/", with: "\\")
+            } else if !clean.hasPrefix("/") {
+                clean = "/" + clean
+            }
+            return clean
+        }
+        if let decoded = clean.removingPercentEncoding {
+            clean = decoded
+        }
+        // Already absolute Windows path (C:\ or C:/)
+        if clean.count >= 2, clean[clean.index(clean.startIndex, offsetBy: 1)] == ":" {
+            return clean.replacingOccurrences(of: "/", with: "\\")
+        }
+        if clean.hasPrefix("\\\\") {
+            return clean
+        }
+        if !baseDir.isEmpty {
+            let sep = baseDir.contains("\\") ? "\\" : "/"
+            var trimmedBase = baseDir
+            while trimmedBase.hasSuffix("\\") || trimmedBase.hasSuffix("/") {
+                trimmedBase.removeLast()
+            }
+            let rel = clean.hasPrefix("/") || clean.hasPrefix("\\") ? String(clean.dropFirst()) : clean
+            let joined = trimmedBase + sep + rel
+            return baseDir.contains("\\") ? joined.replacingOccurrences(of: "/", with: "\\") : joined
+        }
+        return clean
+    }
+
+    private static func parseImageLine(_ trimmed: String, baseDir: String) -> GalleryEntry? {
+        guard trimmed.hasPrefix("!["), trimmed.hasSuffix(")"),
+              let midRange = trimmed.range(of: "](") else {
+            return nil
+        }
+        let altStart = trimmed.index(trimmed.startIndex, offsetBy: 2)
+        let alt = String(trimmed[altStart..<midRange.lowerBound])
+        let pathStart = midRange.upperBound
+        let pathEnd = trimmed.index(before: trimmed.endIndex)
+        guard pathStart < pathEnd else { return nil }
+        let rawPath = String(trimmed[pathStart..<pathEnd]).trimmingCharacters(in: .whitespaces)
+        if rawPath.isEmpty || rawPath.lowercased().hasPrefix("http://") || rawPath.lowercased().hasPrefix("https://") {
+            return nil
+        }
+        let resolved = resolveLocalRef(rawPath, baseDir: baseDir)
+        guard !resolved.isEmpty else { return nil }
+        let title = alt.isEmpty ? (resolved as NSString).lastPathComponent : alt
+        return GalleryEntry(path: resolved, title: title, meta: "")
+    }
+
+    private static func parseBlocks(_ raw: String, baseDir: String) -> (blocks: [MarkdownBlock], allImages: [GalleryEntry]) {
         var result: [MarkdownBlock] = []
+        var allImages: [GalleryEntry] = []
         var nextId = 0
         let lines = raw.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var i = 0
@@ -114,6 +290,25 @@ struct MarkdownBlockView: View {
         while i < lines.count {
             let line = lines[i]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.lowercased().hasPrefix("````carousel") {
+                var entries: [GalleryEntry] = []
+                i += 1
+                while i < lines.count && !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("````") {
+                    let cl = lines[i].trimmingCharacters(in: .whitespaces)
+                    if let img = parseImageLine(cl, baseDir: baseDir) {
+                        entries.append(img)
+                        allImages.append(img)
+                    }
+                    i += 1
+                }
+                if !entries.isEmpty {
+                    result.append(.carousel(id: nextId, entries: entries))
+                    nextId += 1
+                }
+                i += 1
+                continue
+            }
 
             if trimmed.hasPrefix("```") {
                 let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
@@ -130,6 +325,14 @@ struct MarkdownBlockView: View {
             }
 
             if trimmed.isEmpty {
+                i += 1
+                continue
+            }
+
+            if let img = parseImageLine(trimmed, baseDir: baseDir) {
+                allImages.append(img)
+                result.append(.image(id: nextId, entry: img))
+                nextId += 1
                 i += 1
                 continue
             }
@@ -194,7 +397,7 @@ struct MarkdownBlockView: View {
             nextId += 1
             i += 1
         }
-        return result
+        return (result, allImages)
     }
 
     private static func isTableSeparator(_ line: String) -> Bool {

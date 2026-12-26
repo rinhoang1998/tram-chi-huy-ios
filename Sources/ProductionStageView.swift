@@ -63,8 +63,14 @@ struct ProductionStageView: View {
             let p = it.str(pathKey)
             guard !p.isEmpty else { return nil }
             let kb = it.double("sizeKb")
-            let meta = kb > 0 ? "\(kb) KB" : it.str("approval")
-            return GalleryEntry(path: p, title: it.str(titleKey), meta: meta)
+            let meta = kb > 0 ? String(format: "%.1f KB", kb) : it.str("approval")
+            return GalleryEntry(
+                path: p,
+                title: it.str(titleKey),
+                meta: meta,
+                width: it.int("width"),
+                height: it.int("height")
+            )
         }
     }
 
@@ -304,58 +310,44 @@ private struct ComfyVaultSectionView: View {
         cf?.bool("hasPasscode") ?? false
     }
 
+    private var inVault: Bool {
+        store.comfyFolder == "vault"
+    }
+
+    private var outDispCount: Int {
+        store.comfyLoadedFolder.isEmpty ? (cf?.int("outputCount") ?? 0) : store.comfyOutputCount
+    }
+
+    private var vaultBtnLabel: String {
+        if store.comfyVaultUnlocked && store.comfyVaultCount >= 0 {
+            return "🔒 Bí Mật (\(store.comfyVaultCount))"
+        }
+        return "🔒 Bí Mật"
+    }
+
+    private var gridMinWidth: CGFloat {
+        switch store.comfyGridSize {
+        case "s": return 108
+        case "l": return 220
+        case "xl": return 300
+        default: return 154
+        }
+    }
+
+    private var thumbMaxWidth: Int {
+        (store.comfyGridSize == "l" || store.comfyGridSize == "xl") ? 720 : 360
+    }
+
     var body: some View {
-        if !store.comfyUnlocked {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(hasPass ? "🔒 Kho ảnh ComfyUI đang khóa" : "🛡 Đặt Pass Bí Mật cho Kho ComfyUI")
-                    .font(.system(size: 14, weight: .bold))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                ProjectLogoView(pal: pal, projectId: "comfyui-moss", name: "ComfyUI", size: 22)
+                Text(inVault ? (store.comfyVaultUnlocked ? "🔒 Kho Bí Mật (\(store.comfyItems.count))" : "🔒 Kho Bí Mật ẩn · Cần Pass") : "Kho ảnh · ComfyUI (\(outDispCount))")
+                    .font(.system(size: 13.5, weight: .bold))
                     .foregroundColor(pal.ink)
-                Text(hasPass ? "Nhập Pass Bí Mật để xem ảnh mới & Kho Bí Mật ẩn." : "Mật khẩu riêng (tối thiểu 4 ký tự) bảo vệ cả ảnh output và Kho Bí Mật.")
-                    .font(.system(size: 11.8))
-                    .foregroundColor(pal.ink2)
-                SecureField(hasPass ? "Nhập Pass Bí Mật..." : "Pass Bí Mật mới...", text: $p1)
-                    .font(.system(size: 15))
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(pal.raised))
-                if !hasPass {
-                    SecureField("Nhập lại Pass Bí Mật...", text: $p2)
-                        .font(.system(size: 15))
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(pal.raised))
-                }
-                if !errMsg.isEmpty {
-                    Text(errMsg)
-                        .font(.system(size: 11.6))
-                        .foregroundColor(pal.red)
-                }
-                HubActionButton(title: hasPass ? "Mở khóa kho" : "Đặt Pass & Mở kho", bg: pal.primaryBg, fg: pal.primaryFg, fontSize: 12.6, padH: 14, padV: 7) {
-                    Task {
-                        errMsg = ""
-                        let v1 = p1.trimmingCharacters(in: .whitespaces)
-                        guard !v1.isEmpty else { return }
-                        if !hasPass {
-                            if v1.count < 4 { errMsg = "Pass phải tối thiểu 4 ký tự."; return }
-                            if v1 != p2.trimmingCharacters(in: .whitespaces) { errMsg = "Hai ô nhập lại không khớp."; return }
-                            if let e = await store.setupComfyPass(currentPass: "", newPass: v1) { errMsg = e }
-                        } else {
-                            if let e = await store.unlockComfy(v1) { errMsg = e }
-                        }
-                        p1 = ""
-                        p2 = ""
-                    }
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .graphiteCard(pal, radius: 12, border: pal.borderStrong)
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    ProjectLogoView(pal: pal, projectId: "comfyui-moss", name: "ComfyUI", size: 22)
-                    Text(store.comfyFolder == "vault" ? "🔒 Kho Bí Mật (\(store.comfyVaultCount))" : "ComfyUI (\(store.comfyOutputCount) ảnh)")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundColor(pal.ink)
-                    Spacer()
+                    .lineLimit(1)
+                Spacer()
+                if store.comfyVaultUnlocked {
                     HubActionButton(title: "Đổi Pass", bg: pal.raised, fg: pal.ink2, border: pal.border, fontSize: 11, padH: 8, padV: 4) {
                         store.showComfyChangePass = true
                     }
@@ -363,97 +355,277 @@ private struct ComfyVaultSectionView: View {
                         store.lockComfyVault()
                     }
                 }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        let inOut = store.comfyFolder != "vault"
-                        HubActionButton(title: "Ảnh mới (\(store.comfyOutputCount))", bg: inOut ? pal.primaryBg : pal.surface, fg: inOut ? pal.primaryFg : pal.ink2, border: inOut ? .clear : pal.border, fontSize: 11, padH: 9, padV: 4) {
-                            Task { await store.reloadComfyFolder("output") }
-                        }
-                        HubActionButton(title: "🔒 Bí Mật (\(store.comfyVaultCount))", bg: !inOut ? pal.primaryBg : pal.surface, fg: !inOut ? pal.primaryFg : pal.ink2, border: !inOut ? .clear : pal.border, fontSize: 11, padH: 9, padV: 4) {
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    HubActionButton(
+                        title: "Ảnh mới (\(outDispCount))",
+                        bg: !inVault ? pal.primaryBg : pal.surface,
+                        fg: !inVault ? pal.primaryFg : pal.ink2,
+                        border: !inVault ? .clear : pal.border,
+                        fontSize: 11, padH: 9, padV: 4
+                    ) {
+                        store.comfySelectMode = false
+                        store.comfySelectedPaths.removeAll()
+                        store.comfyShowAll = false
+                        Task { await store.reloadComfyFolder("output") }
+                    }
+                    HubActionButton(
+                        title: vaultBtnLabel,
+                        bg: inVault ? pal.primaryBg : pal.surface,
+                        fg: inVault ? pal.primaryFg : pal.ink2,
+                        border: inVault ? .clear : pal.border,
+                        fontSize: 11, padH: 9, padV: 4
+                    ) {
+                        store.comfySelectMode = false
+                        store.comfySelectedPaths.removeAll()
+                        store.comfyShowAll = false
+                        store.comfyFolder = "vault"
+                        if store.comfyVaultUnlocked {
                             Task { await store.reloadComfyFolder("vault") }
+                        }
+                    }
+
+                    if (!inVault && store.comfyLoadError.isEmpty) || (inVault && store.comfyVaultUnlocked) {
+                        ForEach(["s", "m", "l", "xl"], id: \.self) { sz in
+                            let szAct = store.comfyGridSize == sz
+                            HubActionButton(
+                                title: sz.uppercased(),
+                                bg: szAct ? pal.primaryBg : pal.surface,
+                                fg: szAct ? pal.primaryFg : pal.ink2,
+                                border: szAct ? .clear : pal.border,
+                                fontSize: 10.6, padH: 7, padV: 4
+                            ) {
+                                store.setComfyGridSize(sz)
+                            }
                         }
                         if !store.comfyItems.isEmpty {
                             HubActionButton(title: "▷ Lướt (\(store.comfyItems.count))", bg: pal.primaryBg, fg: pal.primaryFg, fontSize: 11, padH: 9, padV: 4) {
                                 store.gallerySession = GalleryPreviewSession(items: store.comfyItems, startIndex: 0, loadFullComfy: true, isComfy: true, comfyFolder: store.comfyFolder)
                             }
                         }
-                        HubActionButton(title: "Mờ: \(store.comfyBlurEnabled ? "Bật" : "Tắt")", bg: pal.raised, fg: pal.ink, border: pal.borderStrong, fontSize: 11, padH: 9, padV: 4) {
-                            store.toggleComfyBlur()
-                        }
                         HubActionButton(title: store.comfySelectMode ? "✓ Đang chọn" : "☑ Chọn", bg: pal.raised, fg: pal.ink, border: pal.borderStrong, fontSize: 11, padH: 9, padV: 4) {
                             store.comfySelectMode.toggle()
                             if !store.comfySelectMode { store.comfySelectedPaths.removeAll() }
                         }
-                    }
-                }
-                if store.comfySelectMode {
-                    HStack(spacing: 6) {
-                        Text("Đã chọn \(store.comfySelectedPaths.count)")
-                            .font(.system(size: 11.6, weight: .bold))
-                            .foregroundColor(pal.ink)
-                        Spacer()
-                        HubActionButton(
-                            title: store.comfyFolder == "vault" ? "↩ Output (\(store.comfySelectedPaths.count))" : "🔒 Cất (\(store.comfySelectedPaths.count))",
-                            bg: pal.greenSoft, fg: pal.green, border: pal.greenBorder, fontSize: 11, padH: 8, padV: 4,
-                            disabled: store.comfySelectedPaths.isEmpty
-                        ) {
-                            Task { await store.moveSelectedComfy() }
-                        }
-                        HubActionButton(
-                            title: "🗑 Xoá (\(store.comfySelectedPaths.count))",
-                            bg: pal.redSoft, fg: pal.red, border: pal.redBorder, fontSize: 11, padH: 8, padV: 4,
-                            disabled: store.comfySelectedPaths.isEmpty
-                        ) {
-                            confirmBatchDelete = true
-                        }
-                    }
-                    .padding(8)
-                    .graphiteCard(pal, radius: 8, border: pal.borderStrong)
-                }
-                if store.comfyItems.isEmpty {
-                    Text(store.comfyFolder == "vault" ? "Kho Bí Mật đang trống." : "Không có ảnh nào.")
-                        .font(.system(size: 12.5))
-                        .foregroundColor(pal.ink3)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            let shown = Array(store.comfyItems.prefix(24))
-                            ForEach(Array(shown.enumerated()), id: \.offset) { idx, entry in
-                                let isSel = store.comfySelectedPaths.contains(entry.path)
-                                Button {
-                                    if store.comfySelectMode {
-                                        if isSel { store.comfySelectedPaths.remove(entry.path) }
-                                        else { store.comfySelectedPaths.insert(entry.path) }
-                                        return
-                                    }
-                                    store.gallerySession = GalleryPreviewSession(items: store.comfyItems, startIndex: idx, loadFullComfy: true, isComfy: true, comfyFolder: store.comfyFolder)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        AuthenticatedMediaImage(api: store.api, path: entry.path, pal: pal, isBlurred: store.comfyBlurEnabled, maxWidth: 360)
-                                            .frame(width: 180, height: 142)
-                                        Text((store.comfySelectMode ? (isSel ? "☑ " : "☐ ") : "") + entry.title)
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundColor(isSel ? pal.green : pal.ink)
-                                            .lineLimit(2)
-                                            .padding(7)
-                                            .frame(width: 180, alignment: .leading)
-                                    }
-                                    .graphiteCard(pal, radius: 9, border: isSel ? pal.green : pal.border)
-                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
+                        HubActionButton(title: "Mờ: \(store.comfyBlurEnabled ? "Bật" : "Tắt")", bg: pal.raised, fg: pal.ink, border: pal.borderStrong, fontSize: 11, padH: 9, padV: 4) {
+                            store.toggleComfyBlur()
                         }
                     }
                 }
             }
-            .alert("Xoá vĩnh viễn ảnh?", isPresented: $confirmBatchDelete) {
-                Button("Xoá", role: .destructive) {
-                    Task { await store.deleteSelectedComfy() }
+
+            if !inVault && !store.comfyLoadError.isEmpty {
+                errorCard
+            } else if inVault && !store.comfyVaultUnlocked {
+                vaultLockCard
+            } else {
+                galleryBody
+            }
+        }
+        .onAppear {
+            if !inVault && store.comfyLoadedFolder != "output" && store.comfyLoadError.isEmpty && !store.comfyLoading {
+                Task { await store.reloadComfyFolder("output") }
+            }
+        }
+        .alert("Xoá vĩnh viễn ảnh?", isPresented: $confirmBatchDelete) {
+            Button("Xoá", role: .destructive) {
+                Task { await store.deleteSelectedComfy() }
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Xoá \(store.comfySelectedPaths.count) ảnh đã chọn khỏi ổ cứng?")
+        }
+    }
+
+    private var errorCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Chưa tải được kho ảnh Output")
+                .font(.system(size: 13.6, weight: .bold))
+                .foregroundColor(pal.amber)
+            Text(store.comfyLoadError)
+                .font(.system(size: 11.6))
+                .foregroundColor(pal.ink2)
+            HStack(spacing: 8) {
+                HubActionButton(title: "↻ Thử lại", bg: pal.raised, fg: pal.ink, border: pal.borderStrong, fontSize: 11.4, padH: 11, padV: 6) {
+                    Task { await store.reloadComfyFolder("output") }
                 }
-                Button("Hủy", role: .cancel) {}
-            } message: {
-                Text("Xoá \(store.comfySelectedPaths.count) ảnh đã chọn khỏi ổ cứng?")
+                HubActionButton(title: "Nhập Pass mở tạm", bg: pal.primaryBg, fg: pal.primaryFg, fontSize: 11.4, padH: 11, padV: 6) {
+                    store.showQuickVaultUnlock = true
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .graphiteCard(pal, radius: 12, border: pal.amberBorder)
+    }
+
+    private var vaultLockCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(hasPass ? "🔒 Kho Bí Mật đang khóa" : "🛡 Đặt Pass Bí Mật cho Kho ẩn")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(pal.ink)
+            Text(hasPass ? "Chỉ Kho Bí Mật mới cần Pass — ảnh mới tạo vẫn xem bình thường bên tab Ảnh mới." : "Mật khẩu riêng (tối thiểu 4 ký tự) chỉ bảo vệ Kho Bí Mật ẩn.")
+                .font(.system(size: 11.8))
+                .foregroundColor(pal.ink2)
+            SecureField(hasPass ? "Nhập Pass Bí Mật..." : "Pass Bí Mật mới...", text: $p1)
+                .font(.system(size: 15))
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(pal.raised))
+            if !hasPass {
+                SecureField("Nhập lại Pass Bí Mật...", text: $p2)
+                    .font(.system(size: 15))
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(pal.raised))
+            }
+            if !errMsg.isEmpty {
+                Text(errMsg)
+                    .font(.system(size: 11.6))
+                    .foregroundColor(pal.red)
+            }
+            HubActionButton(title: hasPass ? "Mở Kho Bí Mật" : "Đặt Pass & Mở Kho ẩn", bg: pal.primaryBg, fg: pal.primaryFg, fontSize: 12.6, padH: 14, padV: 7) {
+                Task {
+                    errMsg = ""
+                    let v1 = p1.trimmingCharacters(in: .whitespaces)
+                    guard !v1.isEmpty else { return }
+                    if !hasPass {
+                        if v1.count < 4 { errMsg = "Pass phải tối thiểu 4 ký tự."; return }
+                        if v1 != p2.trimmingCharacters(in: .whitespaces) { errMsg = "Hai ô nhập lại không khớp."; return }
+                        if let e = await store.setupComfyPass(currentPass: "", newPass: v1) { errMsg = e }
+                    } else {
+                        if let e = await store.unlockComfy(v1) { errMsg = e }
+                    }
+                    p1 = ""
+                    p2 = ""
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .graphiteCard(pal, radius: 12, border: pal.borderStrong)
+    }
+
+    @ViewBuilder
+    private var galleryBody: some View {
+        if store.comfySelectMode {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Text("Đã chọn \(store.comfySelectedPaths.count)")
+                        .font(.system(size: 11.6, weight: .bold))
+                        .foregroundColor(pal.ink)
+                    HubActionButton(title: "Chọn tất cả", bg: pal.raised, fg: pal.ink, border: pal.border, fontSize: 11, padH: 8, padV: 4) {
+                        store.toggleSelectAllVisibleComfy()
+                    }
+                    HubActionButton(
+                        title: inVault ? "↩ Output (\(store.comfySelectedPaths.count))" : "🔒 Cất (\(store.comfySelectedPaths.count))",
+                        bg: pal.greenSoft, fg: pal.green, border: pal.greenBorder, fontSize: 11, padH: 8, padV: 4,
+                        disabled: store.comfySelectedPaths.isEmpty
+                    ) {
+                        Task { await store.moveSelectedComfy() }
+                    }
+                    HubActionButton(
+                        title: "🗑 Xoá (\(store.comfySelectedPaths.count))",
+                        bg: pal.redSoft, fg: pal.red, border: pal.redBorder, fontSize: 11, padH: 8, padV: 4,
+                        disabled: store.comfySelectedPaths.isEmpty
+                    ) {
+                        confirmBatchDelete = true
+                    }
+                    HubActionButton(title: "Hủy", bg: pal.raised, fg: pal.ink2, border: pal.border, fontSize: 11, padH: 8, padV: 4) {
+                        store.comfySelectMode = false
+                        store.comfySelectedPaths.removeAll()
+                    }
+                }
+                .padding(8)
+            }
+            .graphiteCard(pal, radius: 8, border: pal.borderStrong)
+        }
+
+        if store.comfyLoading && store.comfyItems.isEmpty {
+            HStack(spacing: 8) {
+                ProgressView().tint(pal.ink3)
+                Text("Đang tải kho ảnh...")
+                    .font(.system(size: 12.2))
+                    .foregroundColor(pal.ink3)
+            }
+            .padding(.vertical, 12)
+        } else if store.comfyItems.isEmpty {
+            Text(inVault ? "Kho Bí Mật đang trống." : "Không có ảnh nào trong Output.")
+                .font(.system(size: 12.5))
+                .foregroundColor(pal.ink3)
+        } else {
+            let total = store.comfyItems.count
+            let shownCount = store.comfyShowAll ? total : min(24, total)
+            let shown = Array(store.comfyItems.prefix(shownCount))
+            let cols = [GridItem(.adaptive(minimum: gridMinWidth), spacing: 8, alignment: .top)]
+            LazyVGrid(columns: cols, spacing: 8) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { idx, entry in
+                    let isSel = store.comfySelectedPaths.contains(entry.path)
+                    let ratio: CGFloat = (entry.width > 0 && entry.height > 0)
+                        ? max(0.45, min(2.0, CGFloat(entry.width) / CGFloat(entry.height)))
+                        : 0.8
+                    Button {
+                        if store.comfySelectMode {
+                            if isSel { store.comfySelectedPaths.remove(entry.path) }
+                            else { store.comfySelectedPaths.insert(entry.path) }
+                            return
+                        }
+                        store.gallerySession = GalleryPreviewSession(items: store.comfyItems, startIndex: idx, loadFullComfy: true, isComfy: true, comfyFolder: store.comfyFolder)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ZStack(alignment: .topTrailing) {
+                                AuthenticatedMediaImage(api: store.api, path: entry.path, pal: pal, isBlurred: store.comfyBlurEnabled, contentMode: .fit, maxWidth: thumbMaxWidth)
+                                    .aspectRatio(ratio, contentMode: .fit)
+                                    .frame(maxWidth: .infinity)
+                                    .background(pal.raised)
+                                if store.comfySelectMode || isSel {
+                                    Text(isSel ? "✓" : "")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundColor(pal.primaryFg)
+                                        .frame(width: 22, height: 22)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 6)
+                                                .fill(isSel ? pal.green : Color(argb: 0xCC111113))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6)
+                                                .stroke(isSel ? pal.green : Color(argb: 0x90FFFFFF), lineWidth: 1.5)
+                                        )
+                                        .padding(6)
+                                }
+                            }
+                            Text(entry.title)
+                                .font(.system(size: 10.6, weight: .semibold))
+                                .foregroundColor(isSel ? pal.green : pal.ink)
+                                .lineLimit(1)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 5)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .graphiteCard(pal, radius: 9, border: isSel ? pal.green : pal.border)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if total > 24 {
+                HStack {
+                    Spacer()
+                    HubActionButton(
+                        title: store.comfyShowAll ? "Thu gọn về 24 ảnh mới nhất" : "Xem tất cả \(total) ảnh",
+                        bg: pal.raised,
+                        fg: pal.ink,
+                        border: pal.borderStrong,
+                        fontSize: 11.6,
+                        padH: 14,
+                        padV: 6
+                    ) {
+                        store.comfyShowAll.toggle()
+                    }
+                    Spacer()
+                }
+                .padding(.top, 4)
             }
         }
     }

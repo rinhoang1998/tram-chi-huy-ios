@@ -38,6 +38,13 @@ struct GalleryEntry: Identifiable, Hashable {
     let path: String
     let title: String
     let meta: String
+    var width: Int = 0
+    var height: Int = 0
+}
+
+struct MarkdownDocTarget: Identifiable {
+    let id = UUID()
+    let path: String
 }
 
 struct GalleryPreviewSession: Identifiable {
@@ -63,6 +70,9 @@ struct ProjectEditTarget: Identifiable {
 
 @MainActor
 final class HubStore: ObservableObject {
+    static let appVersion = "3.6.2"
+    static let buildNumber = 11
+
     let api = HubApiClient()
     let sound = SoundFx()
 
@@ -78,14 +88,22 @@ final class HubStore: ObservableObject {
     @Published var themeMode: String
     @Published var soundEnabled: Bool
     @Published var comfyBlurEnabled: Bool
-    @Published var comfyUnlocked: Bool = false
+    @Published var comfyGridSize: String
+    @Published var comfyVaultUnlocked: Bool = false
     @Published var comfyFolder: String = "output"
+    @Published var comfyLoadedFolder: String = ""
+    @Published var comfyLoading: Bool = false
+    @Published var comfyLoadError: String = ""
+    @Published var comfyShowAll: Bool = false
     @Published var comfyItems: [GalleryEntry] = []
     @Published var comfyOutputCount: Int = 0
-    @Published var comfyVaultCount: Int = 0
+    @Published var comfyVaultCount: Int = -1
     @Published var showComfyChangePass: Bool = false
+    @Published var showQuickVaultUnlock: Bool = false
     @Published var comfySelectMode: Bool = false
     @Published var comfySelectedPaths: Set<String> = []
+    var pendingMovePathsAfterUnlock: [String]? = nil
+    var pendingMoveTargetAfterUnlock: String = "vault"
 
     @Published var overview: JSONObj? = nil
     @Published var liveStamp: String = "Đang kết nối..."
@@ -107,6 +125,7 @@ final class HubStore: ObservableObject {
     @Published var showCleanupSheet: Bool = false
     @Published var subAppTarget: SubAppTarget? = nil
     @Published var monoDialog: MonoDialogContent? = nil
+    @Published var markdownDocTarget: MarkdownDocTarget? = nil
     @Published var gallerySession: GalleryPreviewSession? = nil
     @Published var projectEditTarget: ProjectEditTarget? = nil
     @Published var newThreadPrefill: NewThreadPrefill? = nil
@@ -116,6 +135,7 @@ final class HubStore: ObservableObject {
     private var prevRunningAgents: Set<String>? = nil
     private var prevProjectStatuses: [String: String]? = nil
     private var lastReplySig: [String: String] = [:]
+    private var hydratedBoardsFromServer: Bool = false
     private var overviewTask: Task<Void, Never>? = nil
     private var threadTask: Task<Void, Never>? = nil
     private var toastDismissTask: Task<Void, Never>? = nil
@@ -124,6 +144,7 @@ final class HubStore: ObservableObject {
         self.themeMode = api.themeMode
         self.soundEnabled = api.isSoundEnabled
         self.comfyBlurEnabled = api.isComfyBlurEnabled
+        self.comfyGridSize = api.comfyGridSize
         self.sound.isEnabled = self.soundEnabled
     }
 
@@ -231,43 +252,87 @@ final class HubStore: ObservableObject {
         api.isComfyBlurEnabled = comfyBlurEnabled
     }
 
+    func setComfyGridSize(_ sz: String) {
+        let clean = ["s", "m", "l", "xl"].contains(sz) ? sz : "m"
+        comfyGridSize = clean
+        api.comfyGridSize = clean
+    }
+
     func lockComfyVault() {
         api.comfyVaultToken = ""
-        comfyUnlocked = false
-        comfyItems = []
-        comfyOutputCount = 0
-        comfyVaultCount = 0
+        comfyVaultUnlocked = false
+        comfyVaultCount = -1
         comfySelectMode = false
         comfySelectedPaths.removeAll()
+        comfyShowAll = false
+        comfyFolder = "output"
+        comfyLoadedFolder = ""
+        comfyLoadError = ""
         MediaCache.shared.removeAll()
-        showToast("Đã khóa kho ảnh ComfyUI.")
+        Task { await reloadComfyFolder("output") }
+        showToast("Đã khóa lại Kho Bí Mật.")
     }
 
     func reloadComfyFolder(_ folder: String) async {
         let f = folder == "vault" ? "vault" : "output"
         comfyFolder = f
-        let res = await api.fetchComfyGallery(folder: f, limit: 300)
-        if res.statusCode == 403 {
-            lockComfyVault()
+        if f == "vault" && !comfyVaultUnlocked {
+            comfyItems = []
+            comfyLoadedFolder = ""
+            comfyLoadError = ""
             return
         }
-        guard res.statusCode == 200, let j = res.json else { return }
+        comfyLoading = true
+        comfyLoadError = ""
+        let res = await api.fetchComfyGallery(folder: f, limit: 300)
+        comfyLoading = false
+        if res.statusCode == 403 {
+            if f == "vault" {
+                api.comfyVaultToken = ""
+                comfyVaultUnlocked = false
+                comfyVaultCount = -1
+                comfyItems = []
+                comfyLoadedFolder = ""
+                showToast("Kho Bí Mật đang khóa. Vui lòng nhập Pass.", isError: true)
+            } else {
+                comfyLoadedFolder = ""
+                comfyLoadError = res.error ?? "Server đang yêu cầu Pass Bí Mật cho cả mục Output."
+            }
+            return
+        }
+        guard res.statusCode == 200, let j = res.json else {
+            comfyLoadedFolder = ""
+            comfyLoadError = res.error ?? "Không tải được kho ảnh ComfyUI."
+            return
+        }
         comfyOutputCount = j.int("outputCount")
-        comfyVaultCount = j.int("vaultCount")
+        if j.raw["vaultCount"] is NSNull {
+            comfyVaultCount = -1
+        } else {
+            comfyVaultCount = j.int("vaultCount", comfyVaultUnlocked ? 0 : -1)
+        }
         comfyItems = j.arr("items").compactMap { it in
             let p = it.str("path")
             guard !p.isEmpty else { return nil }
             let kb = it.double("sizeKb")
-            return GalleryEntry(path: p, title: it.str("name", "image.png"), meta: kb > 0 ? "\(kb) KB" : "")
+            return GalleryEntry(
+                path: p,
+                title: it.str("name", "image.png"),
+                meta: kb > 0 ? String(format: "%.1f KB", kb) : "",
+                width: it.int("width"),
+                height: it.int("height")
+            )
         }
+        comfyLoadedFolder = f
+        comfyLoadError = ""
     }
 
     func setupComfyPass(currentPass: String, newPass: String) async -> String? {
         let res = await api.setupComfyPass(currentPass: currentPass, newPass: newPass)
         if res.statusCode == 200, let j = res.json, !j.str("vaultToken").isEmpty {
             api.comfyVaultToken = j.str("vaultToken")
-            comfyUnlocked = true
-            await reloadComfyFolder("output")
+            comfyVaultUnlocked = true
+            await completePendingMoveOrReload()
             await fetchOverview(force: true)
             showToast(currentPass.isEmpty ? "Đã đặt Pass Bí Mật & mở kho!" : "Đã đổi Pass Bí Mật kho ComfyUI!")
             return nil
@@ -279,26 +344,65 @@ final class HubStore: ObservableObject {
         let res = await api.unlockComfy(pass: pass)
         if res.statusCode == 200, let j = res.json, !j.str("vaultToken").isEmpty {
             api.comfyVaultToken = j.str("vaultToken")
-            comfyUnlocked = true
-            await reloadComfyFolder("output")
-            showToast("Đã mở kho ComfyUI!")
+            comfyVaultUnlocked = true
+            await completePendingMoveOrReload()
+            showToast("Đã mở Kho Bí Mật!")
             return nil
         }
         return res.error ?? "Pass Bí Mật không đúng"
+    }
+
+    private func completePendingMoveOrReload() async {
+        if let pending = pendingMovePathsAfterUnlock, !pending.isEmpty {
+            let tgt = pendingMoveTargetAfterUnlock
+            pendingMovePathsAfterUnlock = nil
+            let res = await api.moveComfy(paths: pending, target: tgt)
+            if res.statusCode == 200 {
+                comfySelectedPaths.removeAll()
+                comfySelectMode = false
+                showToast(tgt == "vault" ? "Đã cất vào Kho Bí Mật" : "Đã trả về Output")
+            } else {
+                showToast(res.error ?? "Lỗi chuyển ảnh", isError: true)
+            }
+        }
+        await reloadComfyFolder(comfyFolder)
     }
 
     func moveSelectedComfy() async {
         let paths = Array(comfySelectedPaths)
         guard !paths.isEmpty else { return }
         let tgt = comfyFolder == "vault" ? "output" : "vault"
+        if !comfyVaultUnlocked {
+            pendingMovePathsAfterUnlock = paths
+            pendingMoveTargetAfterUnlock = tgt
+            showQuickVaultUnlock = true
+            return
+        }
         let res = await api.moveComfy(paths: paths, target: tgt)
         if res.statusCode == 200 {
             comfySelectedPaths.removeAll()
             comfySelectMode = false
             await reloadComfyFolder(comfyFolder)
             showToast(tgt == "vault" ? "Đã cất vào Kho Bí Mật" : "Đã trả về Output")
+        } else if res.statusCode == 403 {
+            api.comfyVaultToken = ""
+            comfyVaultUnlocked = false
+            pendingMovePathsAfterUnlock = paths
+            pendingMoveTargetAfterUnlock = tgt
+            showQuickVaultUnlock = true
         } else {
             showToast(res.error ?? "Lỗi chuyển ảnh", isError: true)
+        }
+    }
+
+    func toggleSelectAllVisibleComfy() {
+        let total = comfyItems.count
+        let shown = comfyShowAll ? total : min(24, total)
+        let visiblePaths = comfyItems.prefix(shown).map { $0.path }
+        if !visiblePaths.isEmpty && visiblePaths.allSatisfy({ comfySelectedPaths.contains($0) }) {
+            comfySelectedPaths.removeAll()
+        } else {
+            comfySelectedPaths = Set(visiblePaths)
         }
     }
 
@@ -311,6 +415,10 @@ final class HubStore: ObservableObject {
             comfySelectMode = false
             await reloadComfyFolder(comfyFolder)
             showToast("Đã xoá ảnh đã chọn")
+        } else if res.statusCode == 403 {
+            api.comfyVaultToken = ""
+            comfyVaultUnlocked = false
+            showQuickVaultUnlock = true
         } else {
             showToast(res.error ?? "Lỗi xoá ảnh", isError: true)
         }
@@ -346,6 +454,7 @@ final class HubStore: ObservableObject {
         detectTransitionsAndPlaySounds(json)
         overview = json
         api.updateNetworkHints(json.obj("networkHints"))
+        hydrateBoardsIfNeeded(json)
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "HH:mm:ss"
@@ -353,6 +462,51 @@ final class HubStore: ObservableObject {
         if activeDuAnId.isEmpty {
             activeDuAnId = defaultDuAnId()
         }
+    }
+
+    private func hydrateBoardsIfNeeded(_ data: JSONObj) {
+        guard !hydratedBoardsFromServer, let ht = data.obj("hubThreads") else { return }
+        hydratedBoardsFromServer = true
+        let convs = data.arr("recentConversations")
+        var convMap: [String: JSONObj] = [:]
+        for c in convs {
+            let cid = c.str("id")
+            if !cid.isEmpty { convMap[cid] = c }
+        }
+        if let boardsObj = ht.obj("boards") {
+            for (pid, rawVal) in boardsObj.raw {
+                guard let dict = rawVal as? [String: Any] else { continue }
+                let bObj = JSONObj(dict)
+                let openIds = bObj.strArr("openConvIds")
+                if openIds.isEmpty || !(boards[pid]?.isEmpty ?? true) { continue }
+                var items: [ThreadItem] = []
+                for cid in openIds {
+                    let title = convMap[cid]?.str("title") ?? String(cid.prefix(8))
+                    items.append(ThreadItem(id: cid, isDraft: false, convId: cid, title: title))
+                }
+                if !items.isEmpty {
+                    boards[pid] = items
+                    activeKeyByBoard[pid] = items[0].id
+                }
+            }
+        }
+        let srvActive = ht.str("activeHubProjectId")
+        if activeDuAnId.isEmpty && !srvActive.isEmpty {
+            activeDuAnId = srvActive
+        }
+    }
+
+    func syncBoard(duAnId: String) {
+        let openIds = (boards[duAnId] ?? []).compactMap { $0.isDraft || $0.convId.isEmpty ? nil : $0.convId }
+        let cols = splitTwoCols ? 2 : 1
+        Task {
+            _ = await api.saveBoard(hubProjectId: duAnId, openConvIds: openIds, cols: cols)
+        }
+    }
+
+    func toggleSplitCols(duAnId: String) {
+        splitTwoCols.toggle()
+        syncBoard(duAnId: duAnId)
     }
 
     private func detectTransitionsAndPlaySounds(_ data: JSONObj) {
@@ -555,6 +709,7 @@ final class HubStore: ObservableObject {
         } else if activeKeyByBoard[duAnId] == threadId {
             activeKeyByBoard[duAnId] = list[0].id
         }
+        syncBoard(duAnId: duAnId)
     }
 
     func openExistingThread(duAnId: String, conv: JSONObj) {
@@ -568,6 +723,7 @@ final class HubStore: ObservableObject {
         }
         activeKeyByBoard[duAnId] = cid
         activeTab = .agents
+        syncBoard(duAnId: duAnId)
         Task { await refreshVisibleThreads() }
     }
 
@@ -654,6 +810,7 @@ final class HubStore: ObservableObject {
                         tr.sending = false
                     }
                     activeKeyByBoard[duAnId] = newCid
+                    syncBoard(duAnId: duAnId)
                     await refreshVisibleThreads()
                     await fetchOverview(force: false)
                 } else {

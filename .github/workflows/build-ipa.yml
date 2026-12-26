@@ -30,11 +30,21 @@ jobs:
           fi
           xcodegen --version
 
+      - name: Read app version
+        id: ver
+        run: |
+          MV=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
+          BV=$(grep -m1 'CURRENT_PROJECT_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "marketing=${MV:-3.6.2}" >> "$GITHUB_OUTPUT"
+          echo "build=${BV:-11}" >> "$GITHUB_OUTPUT"
+          echo "Building TramChiHuyDuAn v${MV:-3.6.2} (build ${BV:-11})"
+
       - name: Generate Xcode project
         run: xcodegen generate
 
       - name: Build unsigned Release iOS app
         run: |
+          set -o pipefail
           xcodebuild build \
             -project TramChiHuyDuAn.xcodeproj \
             -scheme TramChiHuyDuAn \
@@ -68,10 +78,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          TITLE="Trạm Chỉ Huy Dự Án iOS Native (v${{ steps.ver.outputs.marketing }})"
+          NOTES="File TramChiHuyDuAn.ipa v${{ steps.ver.outputs.marketing }} (build ${{ steps.ver.outputs.build }}, SwiftUI iOS 16+, Universal iPhone & iPad) để cài qua SideStore, AltStore hoặc Sideloadly."
           if gh release view ios-latest >/dev/null 2>&1; then
+            gh release edit ios-latest --title "$TITLE" --notes "$NOTES"
             gh release upload ios-latest TramChiHuyDuAn.ipa --clobber
           else
             gh release create ios-latest TramChiHuyDuAn.ipa \
-              --title "Trạm Chỉ Huy Dự Án iOS Native (v3.1.0)" \
-              --notes "File TramChiHuyDuAn.ipa (SwiftUI iOS 16+, Universal iPhone & iPad) để cài qua SideStore, AltStore hoặc Sideloadly."
+              --title "$TITLE" \
+              --notes "$NOTES"
           fi
